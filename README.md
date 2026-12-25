@@ -54,7 +54,7 @@ docker run -d \
   -v /run/user/1000/pulse:/run/user/1000/pulse \
   -v /etc/machine-id:/etc/machine-id:ro \
   --restart unless-stopped \
-  ghcr.io/<username>/gstreamer-pipewire:trixie \
+  ghcr.io/sektikuswantoro/gstreamer-pipewire:trixie \
   gst-launch-1.0 -v \
     udpsrc port=5000 ! \
     application/x-rtp,media=audio,encoding-name=OPUS,payload=97,clock-rate=48000 ! \
@@ -251,7 +251,7 @@ docker build -t gstreamer-pipewire:trixie .
 ```bash
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
-  -t ghcr.io/<username>/gstreamer-pipewire:trixie \
+  -t ghcr.io/sektikuswantoro/gstreamer-pipewire:trixie \
   --push .
 ```
 

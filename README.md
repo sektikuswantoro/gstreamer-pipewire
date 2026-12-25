@@ -1,276 +1,90 @@
-# GStreamer PipeWire Docker Image
+# GStreamer PipeWire Raspberry Pi
 
-Custom GStreamer Docker image dengan dukungan PipeWire/PulseAudio untuk Raspberry Pi ARM64.
+Minimal ARM64 GStreamer image for Raspberry Pi audio pipelines. It sends audio to **PipeWire running on the Raspberry Pi host** through `pipewire-pulse`'s PulseAudio-compatible Unix socket. The container does not run a second PipeWire server and does not need direct ALSA hardware access for this mode.
 
-## Fitur
-
-- **Base**: Debian Trixie Slim
-- **GStreamer**: 1.26.2 dengan plugin lengkap (base, good, bad, ugly)
-- **Audio Output**: PulseAudio/PipeWire native support via `pulsesink`
-- **Architecture**: ARM64/aarch64 (Raspberry Pi 4/5)
-- **Size**: ~900 MB
-
-## Plugin GStreamer Tersedia
-
-### Audio
-- `pulsesink`, `alsasink` - Audio output
-- `opusdec`, `opusenc` - Opus codec
-- `audiodynamic` - Dynamic range compression
-- `audioamplify` - Audio amplification
-- `equalizer-10bands` - 10-band graphic equalizer
-- `audioconvert`, `audioresample` - Audio format conversion
-
-### Network
-- `udpsrc`, `udpsink` - UDP streaming
-- `rtpjitterbuffer` - RTP jitter buffer
-- `rtpopusdepay`, `rtpopuspay` - RTP Opus payloader/depayloader
-
-### Video (tersedia tapi tidak teroptimasi untuk Pi)
-- H.264, H.265, VP8, VP9, AV1 decoders
-
-## Quick Start
-
-### Pull dari GHCR
+## Pull image
 
 ```bash
-docker pull ghcr.io/sektikuswantoro/gstreamer-pipewire:trixie
+docker pull ghcr.io/sektikuswantoro/gstreamer-pipewire-raspberry:trixie
 ```
 
-### Build Lokal
+The GitHub Actions workflow publishes `linux/arm64` tags `trixie` and `latest` to GHCR.
+
+## Included audio elements
+
+- Debian Trixie slim and GStreamer 1.26.x (Debian package version)
+- `pulsesink` for PulseAudio protocol output to host `pipewire-pulse`
+- `audioconvert`, `audioresample`, `volume`
+- `equalizer-10bands`, `audiodynamic`, `audioamplify`
+- RTP/UDP and Opus elements included by Debian's GStreamer good/base packages
+
+This image is audio-focused. It is not intended as a full video codec stack. Check any extra element required by your pipeline with `gst-inspect-1.0 <element>`.
+
+## Raspberry Pi host requirements
+
+Install and start PipeWire's PulseAudio compatibility service on the host. Replace UID `1000` if needed.
 
 ```bash
-docker build -t gstreamer-pipewire:trixie .
+sudo apt update
+sudo apt install -y pipewire pipewire-pulse wireplumber
+systemctl --user enable --now pipewire pipewire-pulse wireplumber
+test -S /run/user/1000/pulse/native && echo "PipeWire Pulse socket ready"
 ```
 
-### Jalankan Container
+For Raspberry Pi OS Lite/headless, enable lingering:
 
 ```bash
-docker run -d \
-  --name gstreamer-speaker \
-  --net=host \
-  --user 1000:1000 \
-  --device /dev/snd:/dev/snd \
-  -e PULSE_SERVER=unix:/run/user/1000/pulse/native \
-  -v /run/user/1000/pulse:/run/user/1000/pulse \
-  -v /etc/machine-id:/etc/machine-id:ro \
-  --restart unless-stopped \
-  ghcr.io/sektikuswantoro/gstreamer-pipewire:trixie \
-  gst-launch-1.0 -v \
-    udpsrc port=5000 ! \
-    application/x-rtp,media=audio,encoding-name=OPUS,payload=97,clock-rate=48000 ! \
-    rtpjitterbuffer latency=150 ! \
-    rtpopusdepay ! \
-    opusdec ! \
-    audioconvert ! \
-    pulsesink sync=false
+sudo loginctl enable-linger "$USER"
 ```
 
-## Docker Compose
+## Test a local audio file
+
+```bash
+docker run --rm   --user 1000:1000   -e PULSE_SERVER=unix:/tmp/pulse/native   -v /run/user/1000/pulse/native:/tmp/pulse/native   -v "$PWD:/audio:ro"   ghcr.io/sektikuswantoro/gstreamer-pipewire-raspberry:trixie   gst-launch-1.0 -v filesrc location=/audio/test.mp3 ! decodebin ! audioconvert ! audioresample ! pulsesink
+```
+
+The file must exist at `./test.mp3`. `decodebin` uses available GStreamer decoders; add a codec plugin package in a custom build if your format is unsupported.
+
+## RTP Opus receiver example
+
+```bash
+docker run --rm   --network host   --user 1000:1000   -e PULSE_SERVER=unix:/tmp/pulse/native   -v /run/user/1000/pulse/native:/tmp/pulse/native   ghcr.io/sektikuswantoro/gstreamer-pipewire-raspberry:trixie   gst-launch-1.0 -v     udpsrc port=5000 caps="application/x-rtp,media=audio,encoding-name=OPUS,payload=97,clock-rate=48000" !     rtpjitterbuffer latency=150 ! rtpopusdepay ! opusdec !     audioconvert ! audioresample ! pulsesink sync=false
+```
+
+## Docker Compose example
 
 ```yaml
 services:
-  speaker:
-    image: ghcr.io/sektikuswantoro/gstreamer-pipewire:trixie
+  gstreamer-speaker:
+    image: ghcr.io/sektikuswantoro/gstreamer-pipewire-raspberry:trixie
     container_name: gstreamer-speaker
     restart: unless-stopped
     network_mode: host
     user: "1000:1000"
-    
-    devices:
-      - /dev/snd:/dev/snd
-    
     environment:
-      - GST_DEBUG=1
-      - PULSE_SERVER=unix:/run/user/1000/pulse/native
-    
+      PULSE_SERVER: unix:/tmp/pulse/native
     volumes:
-      - /run/user/1000/pulse:/run/user/1000/pulse
-      - /etc/machine-id:/etc/machine-id:ro
-    
-    command: >
-      gst-launch-1.0 -v 
-      udpsrc port=5000 caps="application/x-rtp,media=audio,encoding-name=OPUS,payload=97,clock-rate=48000" ! 
-      rtpjitterbuffer latency=150 drop-on-latency=false ! 
-      rtpopusdepay ! 
-      opusdec ! 
-      audioconvert ! 
-      audioresample ! 
-      pulsesink sync=false
+      - /run/user/1000/pulse/native:/tmp/pulse/native
+    command: >-
+      gst-launch-1.0 -v
+      udpsrc port=5000 caps="application/x-rtp,media=audio,encoding-name=OPUS,payload=97,clock-rate=48000" !
+      rtpjitterbuffer latency=150 ! rtpopusdepay ! opusdec !
+      audioconvert ! audioresample ! pulsesink sync=false
 ```
 
-Deploy dengan:
-
-```bash
-docker compose up -d
-```
-
-## Use Cases
-
-### 1. RTP Audio Streaming Receiver
-
-Terima stream audio UDP RTP dari sumber lain dan play melalui speaker lokal:
-
-```bash
-gst-launch-1.0 -v \
-  udpsrc port=5000 caps="application/x-rtp,media=audio,encoding-name=OPUS,payload=97,clock-rate=48000" ! \
-  rtpjitterbuffer latency=150 ! \
-  rtpopusdepay ! \
-  opusdec ! \
-  audioconvert ! \
-  pulsesink sync=false
-```
-
-### 2. Audio Processing Pipeline
-
-Stream dengan audio processing (compressor, amplify, EQ):
-
-```bash
-gst-launch-1.0 -v \
-  udpsrc port=5000 caps="application/x-rtp,media=audio,encoding-name=OPUS,payload=97,clock-rate=48000" ! \
-  rtpjitterbuffer latency=150 ! \
-  rtpopusdepay ! \
-  opusdec ! \
-  queue max-size-time=100000000 ! \
-  audioconvert ! \
-  audioresample ! \
-  audiodynamic mode=compressor threshold=0.2 ratio=1.5 ! \
-  audioamplify amplification=1.15 ! \
-  equalizer-10bands band0=1.0 band1=1.5 band2=2.0 band3=1.5 band4=0.5 band5=-0.5 band6=-1.0 band7=-1.0 band8=0.0 band9=0.5 ! \
-  volume volume=1.1 ! \
-  pulsesink sync=false
-```
-
-### 3. File Playback
-
-Play file audio lokal:
-
-```bash
-docker run --rm \
-  --device /dev/snd:/dev/snd \
-  -v /run/user/1000/pulse:/run/user/1000/pulse \
-  -v /path/to/audio:/audio:ro \
-  -e PULSE_SERVER=unix:/run/user/1000/pulse/native \
-  ghcr.io/sektikuswantoro/gstreamer-pipewire:trixie \
-  gst-launch-1.0 filesrc location=/audio/music.opus ! opusdec ! audioconvert ! pulsesink
-```
-
-## Persyaratan Host
-
-### PipeWire (Recommended)
-
-```bash
-# Install PipeWire
-sudo apt install pipewire pipewire-pulse
-
-# Enable PipeWire user service
-systemctl --user enable --now pipewire pipewire-pulse
-
-# Verify socket exists
-ls -l /run/user/$(id -u)/pulse/native
-```
-
-### PulseAudio (Alternative)
-
-```bash
-# Install PulseAudio
-sudo apt install pulseaudio
-
-# Start PulseAudio
-pulseaudio --start
-
-# Verify socket
-ls -l /run/user/$(id -u)/pulse/native
-```
-
-### Device Access
-
-User yang menjalankan container harus masuk group `audio`:
-
-```bash
-sudo usermod -aG audio $USER
-```
+The socket must exist on the host before the container starts. The process UID should match the socket-owning host user. `/dev/snd` is not required for PulseAudio-socket output.
 
 ## Troubleshooting
 
-### Error: "no element pulsesink"
+- **`no element pulsesink`:** inspect `gstreamer1.0-pulseaudio` and `libpulse0` inside the image.
+- **Cannot connect to PulseAudio:** verify `pipewire-pulse` is active and both `PULSE_SERVER` and the mount target point to `/tmp/pulse/native`.
+- **No sound:** check the host's default PipeWire sink with `wpctl status` or `pactl info`.
+- **Pipeline element missing:** run `gst-inspect-1.0 <element>` inside the image; not every codec/plugin is included in an audio-focused image.
 
-Plugin PulseAudio tidak dimuat. Verifikasi `libpulse0` terpasang di image.
-
-### Error: "Failed to connect to PulseAudio"
-
-- Pastikan PipeWire/PulseAudio berjalan di host
-- Cek socket: `ls /run/user/$(id -u)/pulse/native`
-- Restart PipeWire: `systemctl --user restart pipewire-pulse`
-
-### Audio stuttering/crackling
-
-Tambahkan buffer lebih besar:
+## Build locally
 
 ```bash
-queue max-size-time=200000000 ! # 200ms buffer
+docker build -t local/gstreamer-pipewire-raspberry:trixie .
 ```
 
-### Fontconfig warnings (aman, bisa diabaikan)
-
-```text
-Fontconfig error: No writable cache directories
-```
-
-Ini normal di container read-only. Tidak mempengaruhi audio.
-
-## Build from Source
-
-### Dockerfile
-
-```dockerfile
-FROM debian:trixie-slim
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gstreamer1.0-tools \
-    gstreamer1.0-plugins-base \
-    gstreamer1.0-plugins-good \
-    gstreamer1.0-plugins-bad \
-    gstreamer1.0-plugins-ugly \
-    gstreamer1.0-pulseaudio \
-    gstreamer1.0-alsa \
-    libpulse0 \
-    && rm -rf /var/lib/apt/lists/*
-
-USER 1000:1000
-ENV PULSE_SERVER=unix:/run/user/1000/pulse/native
-```
-
-### Local Build
-
-```bash
-docker build -t gstreamer-pipewire:trixie .
-```
-
-### Multi-platform Build (amd64 + arm64)
-
-```bash
-docker buildx build \
-  --platform linux/amd64,linux/arm64 \
-  -t ghcr.io/sektikuswantoro/gstreamer-pipewire:trixie \
-  --push .
-```
-
-## Versi
-
-- **Debian**: Trixie (testing/13)
-- **GStreamer**: 1.26.2
-- **Image Tag**: `trixie`, `latest`
-
-## Lisensi
-
-MIT License
-
-## Contributing
-
-Pull requests welcome! Untuk perubahan besar, buka issue terlebih dahulu.
-
-## Resources
-
-- [GStreamer Documentation](https://gstreamer.freedesktop.org/documentation/)
-- [PipeWire Wiki](https://gitlab.freedesktop.org/pipewire/pipewire/-/wikis/home)
-- [Debian Trixie Packages](https://packages.debian.org/trixie/)
+GitHub Actions builds ARM64 and pushes `trixie` and `latest` tags to GHCR on every push to `main`.

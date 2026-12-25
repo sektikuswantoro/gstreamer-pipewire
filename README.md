@@ -33,7 +33,7 @@ Custom GStreamer Docker image dengan dukungan PipeWire/PulseAudio untuk Raspberr
 ### Pull dari GHCR
 
 ```bash
-docker pull ghcr.io/<username>/gstreamer-pipewire:trixie
+docker pull ghcr.io/sektikuswantoro/gstreamer-pipewire:trixie
 ```
 
 ### Build Lokal
@@ -70,7 +70,7 @@ docker run -d \
 ```yaml
 services:
   speaker:
-    image: ghcr.io/<username>/gstreamer-pipewire:trixie
+    image: ghcr.io/sektikuswantoro/gstreamer-pipewire:trixie
     container_name: gstreamer-speaker
     restart: unless-stopped
     network_mode: host
@@ -150,7 +150,7 @@ docker run --rm \
   -v /run/user/1000/pulse:/run/user/1000/pulse \
   -v /path/to/audio:/audio:ro \
   -e PULSE_SERVER=unix:/run/user/1000/pulse/native \
-  ghcr.io/<username>/gstreamer-pipewire:trixie \
+  ghcr.io/sektikuswantoro/gstreamer-pipewire:trixie \
   gst-launch-1.0 filesrc location=/audio/music.opus ! opusdec ! audioconvert ! pulsesink
 ```
 
